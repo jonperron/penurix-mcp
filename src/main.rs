@@ -8,7 +8,7 @@ struct ListShortagesParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
     /// Case-insensitive substring of a medical domain (French names), e.g. "cardio" matches
-    /// "Cardiologie". Valid domains come from list_domains.
+    /// "Cardiologie". Valid domains come from penurix_list_domains.
     #[serde(skip_serializing_if = "Option::is_none")]
     domain: Option<String>,
     /// Case-insensitive substring of the specialty name or active substance,
@@ -20,7 +20,7 @@ struct ListShortagesParams {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct ShortageHistoryParams {
     /// Exact specialty name (drug name, strength and form), copied verbatim from the
-    /// `specialty` field of a list_shortages result.
+    /// `specialty` field of a penurix_list_shortages result.
     specialty: String,
 }
 
@@ -30,6 +30,14 @@ struct Penurix {
     /// None when PENURIX_API_URL is unset: the server still starts and lists its tools
     /// (registries introspect it without env vars), and each tool call fails.
     base_url: Option<String>,
+}
+
+/// Input schema of a tool that takes no arguments: an object that rejects any property.
+fn no_params_schema() -> std::sync::Arc<rmcp::model::JsonObject> {
+    std::sync::Arc::new(serde_json::Map::from_iter([
+        ("type".into(), serde_json::json!("object")),
+        ("additionalProperties".into(), serde_json::json!(false)),
+    ]))
 }
 
 #[tool_router]
@@ -76,12 +84,13 @@ impl Penurix {
     }
 
     #[tool(
-        description = "Search current French drug shortages (read-only ANSM data). Returns JSON \
-                       with one record per specialty at its latest known status (`specialty`, \
-                       `activeSubstance`, `status`, `medicalDomains`, `updatedDate`, \
-                       `availableAgainDate`) plus an `attribution` object. All filters are \
-                       optional and combine with AND. Use this to find shortages; use \
-                       shortage_history for one specialty's past statuses.",
+        title = "Search drug shortages",
+        description = "Search current French drug shortages (ANSM data). Start here. Returns \
+                       read-only JSON with one record per specialty at its latest known status \
+                       (`specialty`, `activeSubstance`, `status`, `medicalDomains`, \
+                       `updatedDate`, `availableAgainDate`) plus an `attribution` object. \
+                       Filters are optional and combine with AND; an unknown `status` returns no \
+                       items. For one specialty's past statuses use penurix_shortage_history.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -89,17 +98,30 @@ impl Penurix {
             open_world_hint = true
         )
     )]
-    async fn list_shortages(
+    async fn penurix_list_shortages(
         &self,
         Parameters(params): Parameters<ListShortagesParams>,
     ) -> Result<String, String> {
+        for (name, value) in [
+            ("status", &params.status),
+            ("domain", &params.domain),
+            ("q", &params.q),
+        ] {
+            if value.as_deref().is_some_and(|v| v.trim().is_empty()) {
+                return Err(format!(
+                    "`{name}` is empty: omit it to skip this filter, or pass a non-empty value"
+                ));
+            }
+        }
         self.get("/api/shortages", &params).await
     }
 
     #[tool(
-        description = "Full status history of one drug specialty (read-only ANSM data), newest \
-                       first, as JSON with an `attribution` object. Requires the exact specialty \
-                       name: call list_shortages first to get it.",
+        title = "Drug shortage history",
+        description = "Get the full status history of one French drug specialty (ANSM data). \
+                       Returns read-only JSON with every recorded status of that specialty, \
+                       newest first, plus an `attribution` object. Needs the exact specialty \
+                       name: get it from penurix_list_shortages first.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -107,17 +129,27 @@ impl Penurix {
             open_world_hint = true
         )
     )]
-    async fn shortage_history(
+    async fn penurix_shortage_history(
         &self,
         Parameters(params): Parameters<ShortageHistoryParams>,
     ) -> Result<String, String> {
+        if params.specialty.trim().is_empty() {
+            return Err(
+                "`specialty` is empty: pass the exact specialty name, copied from the \
+                        `specialty` field of a penurix_list_shortages result"
+                    .into(),
+            );
+        }
         self.get("/api/shortages/history", &params).await
     }
 
     #[tool(
-        description = "List the medical domains (French names, e.g. Cardiologie) that appear in \
-                       current French drug shortages (read-only ANSM data), sorted, as JSON. \
-                       Use it to pick a `domain` filter for list_shortages.",
+        title = "List medical domains",
+        description = "List the medical domains present in current French drug shortages (ANSM \
+                       data). Returns read-only JSON with a sorted list of French domain names \
+                       (e.g. Cardiologie) plus an `attribution` object. Use it to choose the \
+                       `domain` filter of penurix_list_shortages.",
+        input_schema = no_params_schema(),
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -125,14 +157,14 @@ impl Penurix {
             open_world_hint = true
         )
     )]
-    async fn list_domains(&self) -> Result<String, String> {
+    async fn penurix_list_domains(&self) -> Result<String, String> {
         self.get("/api/shortages/domains", &()).await
     }
 }
 
 #[tool_handler(
     name = "penurix-mcp",
-    instructions = "Read-only access to French drug shortage data published by the ANSM. Tool results are the API's JSON, including an `attribution` object. The data belongs to the ANSM: when you reuse or present it, state the source (ANSM) and the last-update date (`updatedDate` of each record), and do not alter the data or distort its meaning."
+    instructions = "Read-only French drug shortage data from the ANSM. Start with penurix_list_shortages; use penurix_list_domains to pick a domain filter and penurix_shortage_history for one specialty's past statuses. The data belongs to the ANSM: when you present it, state the source (ANSM) and the last-update date (`updatedDate` of each record), and do not alter it or distort its meaning."
 )]
 impl rmcp::ServerHandler for Penurix {}
 
@@ -174,7 +206,7 @@ mod tests {
         };
         let out = Penurix::new(Some(&format!("{}/", server.uri())))
             .unwrap()
-            .list_shortages(Parameters(params))
+            .penurix_list_shortages(Parameters(params))
             .await;
         assert_eq!(out.as_deref(), Ok(body));
     }
@@ -190,11 +222,11 @@ mod tests {
             .await;
 
         let params = ShortageHistoryParams {
-            specialty: String::new(),
+            specialty: "X".into(),
         };
         let out = Penurix::new(Some(&server.uri()))
             .unwrap()
-            .shortage_history(Parameters(params))
+            .penurix_shortage_history(Parameters(params))
             .await;
         assert_eq!(
             out,
@@ -204,7 +236,19 @@ mod tests {
 
     #[tokio::test]
     async fn missing_api_url_becomes_tool_error() {
-        let out = Penurix::new(None).unwrap().list_domains().await;
+        let out = Penurix::new(None).unwrap().penurix_list_domains().await;
         assert!(out.unwrap_err().contains("PENURIX_API_URL is not set"));
+    }
+
+    #[tokio::test]
+    async fn empty_specialty_is_rejected_with_guidance() {
+        let params = ShortageHistoryParams {
+            specialty: " ".into(),
+        };
+        let out = Penurix::new(Some("http://unused"))
+            .unwrap()
+            .penurix_shortage_history(Parameters(params))
+            .await;
+        assert!(out.unwrap_err().contains("penurix_list_shortages"));
     }
 }
