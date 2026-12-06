@@ -3,41 +3,53 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
 struct ListShortagesParams {
-    /// Exact status match, e.g. "Rupture de stock".
+    /// Exact, case-sensitive status in French, as found in the `status` field of results,
+    /// e.g. "Rupture de stock". Omit to get every status.
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
-    /// Case-insensitive substring of a medical domain, e.g. "cardio".
+    /// Case-insensitive substring of a medical domain (French names), e.g. "cardio" matches
+    /// "Cardiologie". Valid domains come from list_domains.
     #[serde(skip_serializing_if = "Option::is_none")]
     domain: Option<String>,
-    /// Case-insensitive substring of the specialty name or active substance.
+    /// Case-insensitive substring of the specialty name or active substance,
+    /// e.g. "amoxicilline".
     #[serde(skip_serializing_if = "Option::is_none")]
     q: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct ShortageHistoryParams {
-    /// Exact specialty name, as returned in `specialty` by list_shortages.
+    /// Exact specialty name (drug name, strength and form), copied verbatim from the
+    /// `specialty` field of a list_shortages result.
     specialty: String,
 }
 
 #[derive(Clone)]
 struct Penurix {
     http: reqwest::Client,
-    base_url: String,
+    /// None when PENURIX_API_URL is unset: the server still starts and lists its tools
+    /// (registries introspect it without env vars), and each tool call fails.
+    base_url: Option<String>,
 }
 
 #[tool_router]
 impl Penurix {
-    fn new(base_url: &str) -> Self {
-        Self {
-            http: reqwest::Client::new(),
-            base_url: base_url.trim_end_matches('/').to_owned(),
-        }
+    fn new(base_url: Option<&str>) -> Result<Self, reqwest::Error> {
+        Ok(Self {
+            http: reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()?,
+            base_url: base_url.map(|u| u.trim_end_matches('/').to_owned()),
+        })
     }
 
     /// GETs `path` and returns the JSON body unaltered (it carries the ANSM attribution).
     async fn get(&self, path: &str, query: &impl Serialize) -> Result<String, String> {
-        let url = format!("{}{path}", self.base_url);
+        let base_url = self
+            .base_url
+            .as_deref()
+            .ok_or("PENURIX_API_URL is not set: configure it with the penurix API base URL (e.g. http://localhost:3002)")?;
+        let url = format!("{base_url}{path}");
         let resp = self
             .http
             .get(&url)
@@ -64,8 +76,18 @@ impl Penurix {
     }
 
     #[tool(
-        description = "Current French drug shortages (ANSM data): latest known status per specialty. All filters optional.",
-        annotations(read_only_hint = true, open_world_hint = true)
+        description = "Search current French drug shortages (read-only ANSM data). Returns JSON \
+                       with one record per specialty at its latest known status (`specialty`, \
+                       `activeSubstance`, `status`, `medicalDomains`, `updatedDate`, \
+                       `availableAgainDate`) plus an `attribution` object. All filters are \
+                       optional and combine with AND. Use this to find shortages; use \
+                       shortage_history for one specialty's past statuses.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn list_shortages(
         &self,
@@ -75,8 +97,15 @@ impl Penurix {
     }
 
     #[tool(
-        description = "Full status history of one drug specialty, newest first.",
-        annotations(read_only_hint = true, open_world_hint = true)
+        description = "Full status history of one drug specialty (read-only ANSM data), newest \
+                       first, as JSON with an `attribution` object. Requires the exact specialty \
+                       name: call list_shortages first to get it.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn shortage_history(
         &self,
@@ -86,8 +115,15 @@ impl Penurix {
     }
 
     #[tool(
-        description = "Sorted list of medical domains present in current shortages.",
-        annotations(read_only_hint = true, open_world_hint = true)
+        description = "List the medical domains (French names, e.g. Cardiologie) that appear in \
+                       current French drug shortages (read-only ANSM data), sorted, as JSON. \
+                       Use it to pick a `domain` filter for list_shortages.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn list_domains(&self) -> Result<String, String> {
         self.get("/api/shortages/domains", &()).await
@@ -103,9 +139,8 @@ impl rmcp::ServerHandler for Penurix {}
 // Errors are printed to stderr by the Termination impl; stdout is the MCP channel.
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let base_url = std::env::var("PENURIX_API_URL")
-        .map_err(|_| "PENURIX_API_URL is required (e.g. http://localhost:3002)")?;
-    Penurix::new(&base_url)
+    let base_url = std::env::var("PENURIX_API_URL").ok();
+    Penurix::new(base_url.as_deref())?
         .serve(rmcp::transport::stdio())
         .await?
         .waiting()
@@ -137,7 +172,8 @@ mod tests {
             q: Some("amox".into()),
             ..Default::default()
         };
-        let out = Penurix::new(&format!("{}/", server.uri()))
+        let out = Penurix::new(Some(&format!("{}/", server.uri())))
+            .unwrap()
             .list_shortages(Parameters(params))
             .await;
         assert_eq!(out.as_deref(), Ok(body));
@@ -156,12 +192,19 @@ mod tests {
         let params = ShortageHistoryParams {
             specialty: String::new(),
         };
-        let out = Penurix::new(&server.uri())
+        let out = Penurix::new(Some(&server.uri()))
+            .unwrap()
             .shortage_history(Parameters(params))
             .await;
         assert_eq!(
             out,
             Err("penurix API error (HTTP 400): specialty is required".into())
         );
+    }
+
+    #[tokio::test]
+    async fn missing_api_url_becomes_tool_error() {
+        let out = Penurix::new(None).unwrap().list_domains().await;
+        assert!(out.unwrap_err().contains("PENURIX_API_URL is not set"));
     }
 }
