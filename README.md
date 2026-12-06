@@ -83,6 +83,9 @@ The container speaks MCP over stdio, so keep `-i`. In a client config use
 Inside a container `localhost` is the container itself: point the URL at a
 host or network the container can reach.
 
+Released images are published to `ghcr.io/jonperron/penurix-mcp` (tags `X.Y.Z` and `X.Y`),
+so `docker pull ghcr.io/jonperron/penurix-mcp` works without building.
+
 ## Glama
 
 The repository is set up for hosting on [Glama](https://glama.ai) (`glama.json`,
