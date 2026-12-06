@@ -22,8 +22,8 @@ cargo fmt --check
 
 - All four commands above pass.
 - Smoke test: pipe `initialize`, `notifications/initialized`, `tools/list` into
-  `PENURIX_API_URL=http://localhost:3002 target/debug/penurix-mcp`; the three
-  tools are listed.
+  `target/debug/penurix-mcp` (no env needed: `PENURIX_API_URL` is only checked at
+  tool-call time); the three tools are listed.
 
 <!-- OPENWIKI:START -->
 
