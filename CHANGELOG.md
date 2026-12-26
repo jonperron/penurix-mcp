@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.1](https://github.com/jonperron/penurix-mcp/compare/penurix-mcp-v0.2.0...penurix-mcp-v0.2.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* document unknown status as an error listing accepted values ([#4](https://github.com/jonperron/penurix-mcp/issues/4)) ([ab4c913](https://github.com/jonperron/penurix-mcp/commit/ab4c9130a12b38cd914385aaf5f1e01e8dafef78))
+* reject arguments on penurix_list_domains ([#8](https://github.com/jonperron/penurix-mcp/issues/8)) ([1a56141](https://github.com/jonperron/penurix-mcp/commit/1a56141f7698431a42196e6950357a4f404497c6))
+* reject unknown tool arguments and blank api url ([#6](https://github.com/jonperron/penurix-mcp/issues/6)) ([ed91af7](https://github.com/jonperron/penurix-mcp/commit/ed91af72673408f2422ef11949138131cf39059e))
+
 ## [0.2.0](https://github.com/jonperron/penurix-mcp/compare/penurix-mcp-v0.1.0...penurix-mcp-v0.2.0) (2026-12-06)
 
 
