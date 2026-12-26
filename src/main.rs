@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
 struct ListShortagesParams {
     /// Exact, case-sensitive status in French, as found in the `status` field of results,
-    /// e.g. "Rupture de stock". Omit to get every status.
+    /// e.g. "Rupture de stock". An unknown status is an error listing the accepted values.
+    /// Omit to get every status.
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
     /// Case-insensitive substring of a medical domain (French names), e.g. "cardio" matches
@@ -89,8 +90,9 @@ impl Penurix {
                        read-only JSON with one record per specialty at its latest known status \
                        (`specialty`, `activeSubstance`, `status`, `medicalDomains`, \
                        `updatedDate`, `availableAgainDate`) plus an `attribution` object. \
-                       Filters are optional and combine with AND; an unknown `status` returns no \
-                       items. For one specialty's past statuses use penurix_shortage_history.",
+                       Filters are optional and combine with AND; an unknown `status` is an error \
+                       listing the accepted values, so an empty list means no record matches. \
+                       For one specialty's past statuses use penurix_shortage_history.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -232,6 +234,30 @@ mod tests {
             out,
             Err("penurix API error (HTTP 400): specialty is required".into())
         );
+    }
+
+    #[tokio::test]
+    async fn unknown_status_error_reaches_the_model_with_accepted_values() {
+        let server = MockServer::start().await;
+        let message = r#"unknown status "rupture": expected one of "Rupture de stock""#;
+        Mock::given(path("/api/shortages"))
+            .and(query_param("status", "rupture"))
+            .respond_with(
+                ResponseTemplate::new(400).set_body_json(serde_json::json!({ "error": message })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let params = ListShortagesParams {
+            status: Some("rupture".into()),
+            ..Default::default()
+        };
+        let out = Penurix::new(Some(&server.uri()))
+            .unwrap()
+            .penurix_list_shortages(Parameters(params))
+            .await;
+        assert_eq!(out, Err(format!("penurix API error (HTTP 400): {message}")));
     }
 
     #[tokio::test]
