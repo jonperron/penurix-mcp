@@ -27,6 +27,12 @@ struct ShortageHistoryParams {
     specialty: String,
 }
 
+/// Arguments of a tool that takes none. The schema only advertises that; parsing into
+/// this type is what rejects unknown arguments.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NoArgs {}
+
 #[derive(Clone)]
 struct Penurix {
     http: reqwest::Client,
@@ -163,7 +169,7 @@ impl Penurix {
             open_world_hint = true
         )
     )]
-    async fn penurix_list_domains(&self) -> Result<String, String> {
+    async fn penurix_list_domains(&self, _: Parameters<NoArgs>) -> Result<String, String> {
         self.get("/api/shortages/domains", &()).await
     }
 }
@@ -267,9 +273,18 @@ mod tests {
     #[tokio::test]
     async fn missing_api_url_becomes_tool_error() {
         for url in [None, Some(""), Some(" ")] {
-            let out = Penurix::new(url).unwrap().penurix_list_domains().await;
+            let out = Penurix::new(url)
+                .unwrap()
+                .penurix_list_domains(Parameters(NoArgs {}))
+                .await;
             assert!(out.unwrap_err().contains("PENURIX_API_URL is not set"));
         }
+    }
+
+    #[test]
+    fn no_argument_tool_rejects_any_argument() {
+        assert!(serde_json::from_value::<NoArgs>(serde_json::json!({})).is_ok());
+        assert!(serde_json::from_value::<NoArgs>(serde_json::json!({"x": 1})).is_err());
     }
 
     #[test]
