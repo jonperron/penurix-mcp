@@ -2,6 +2,7 @@ use rmcp::{ServiceExt, handler::server::wrapper::Parameters, tool, tool_handler,
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ListShortagesParams {
     /// Exact, case-sensitive status in French, as found in the `status` field of results,
     /// e.g. "Rupture de stock". An unknown status is an error listing the accepted values.
@@ -19,6 +20,7 @@ struct ListShortagesParams {
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ShortageHistoryParams {
     /// Exact specialty name (drug name, strength and form), copied verbatim from the
     /// `specialty` field of a penurix_list_shortages result.
@@ -28,7 +30,7 @@ struct ShortageHistoryParams {
 #[derive(Clone)]
 struct Penurix {
     http: reqwest::Client,
-    /// None when PENURIX_API_URL is unset: the server still starts and lists its tools
+    /// None when PENURIX_API_URL is unset or blank: the server still starts and lists its tools
     /// (registries introspect it without env vars), and each tool call fails.
     base_url: Option<String>,
 }
@@ -48,7 +50,9 @@ impl Penurix {
             http: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(60))
                 .build()?,
-            base_url: base_url.map(|u| u.trim_end_matches('/').to_owned()),
+            base_url: base_url
+                .map(|u| u.trim().trim_end_matches('/').to_owned())
+                .filter(|u| !u.is_empty()),
         })
     }
 
@@ -262,8 +266,29 @@ mod tests {
 
     #[tokio::test]
     async fn missing_api_url_becomes_tool_error() {
-        let out = Penurix::new(None).unwrap().penurix_list_domains().await;
-        assert!(out.unwrap_err().contains("PENURIX_API_URL is not set"));
+        for url in [None, Some(""), Some(" ")] {
+            let out = Penurix::new(url).unwrap().penurix_list_domains().await;
+            assert!(out.unwrap_err().contains("PENURIX_API_URL is not set"));
+        }
+    }
+
+    #[test]
+    fn misspelled_arguments_are_rejected() {
+        let error = serde_json::from_value::<ListShortagesParams>(
+            serde_json::json!({"statut": "Rupture de stock"}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("statut") && error.contains("`status`"),
+            "{error}"
+        );
+        assert!(
+            serde_json::from_value::<ShortageHistoryParams>(
+                serde_json::json!({"specialty": "X", "x": 1})
+            )
+            .is_err()
+        );
     }
 
     #[tokio::test]
