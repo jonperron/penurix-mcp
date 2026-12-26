@@ -13,7 +13,7 @@ including its ANSM `attribution` object.
 
 | Tool | What it does | Parameters |
 |---|---|---|
-| `penurix_list_shortages` | Search current shortages, one record per specialty at its latest status. Start here. | `status?` exact (e.g. `Rupture de stock`), `domain?` and `q?` case-insensitive substrings |
+| `penurix_list_shortages` | Search current shortages, one record per specialty at its latest status. Start here. | `status?` exact, one of `Tension d'approvisionnement`, `Rupture de stock`, `Remise à disposition`, `Arrêt de commercialisation` (anything else is an error), `domain?` and `q?` case-insensitive substrings |
 | `penurix_shortage_history` | Full status history of one specialty, newest first. | `specialty`: exact name from a `penurix_list_shortages` result |
 | `penurix_list_domains` | Sorted medical domains present in current shortages. | none |
 
